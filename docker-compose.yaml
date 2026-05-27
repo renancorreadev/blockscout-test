@@ -1,0 +1,207 @@
+version: "3.9"
+
+services:
+
+  nginx:
+    image: nginx:latest
+    container_name: nginx
+    restart: unless-stopped
+
+    ports:
+      - "80:80"
+
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+
+    depends_on:
+      - frontend
+      - backend
+
+    networks:
+      - blockscout-network
+
+  postgres:
+    image: postgres:14
+    container_name: postgres
+    restart: always
+
+    shm_size: 2gb
+
+    command: >
+      postgres
+      -c shared_buffers=1536MB
+      -c effective_cache_size=4GB
+      -c maintenance_work_mem=512MB
+      -c work_mem=64MB
+      -c max_connections=300
+      -c random_page_cost=1.1
+      -c effective_io_concurrency=200
+      -c wal_buffers=32MB
+      -c max_wal_size=8GB
+      -c min_wal_size=2GB
+      -c checkpoint_completion_target=0.9
+      -c statement_timeout=60s
+
+    environment:
+      POSTGRES_USER: doadmin
+      POSTGRES_PASSWORD: AVNS_Zm4IkBWHU6HgLugI_Xa
+      POSTGRES_DB: blockscout-prod
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    networks:
+      - blockscout-network
+
+  backend:
+    image: ghcr.io/blockscout/blockscout:master
+    container_name: blockscout-backend
+    restart: unless-stopped
+
+    command: >
+      sh -c "bin/blockscout eval 'Elixir.Explorer.ReleaseTasks.create_and_migrate()'
+      && bin/blockscout start"
+
+    environment:
+      API_V1_READ_METHODS_DISABLED: "false"
+      API_V1_WRITE_METHODS_DISABLED: "false"
+
+      DATABASE_URL: postgresql://doadmin:AVNS_Zm4IkBWHU6HgLugI_Xa@postgres:5432/blockscout-prod
+      ECTO_USE_SSL: "false"
+      ECTO_QUEUE_TARGET: "300000"
+      ECTO_QUEUE_INTERVAL: "300000"
+
+      ETHEREUM_JSONRPC_DEBUG_TRACE_TRANSACTION_TIMEOUT: 1m
+      ETHEREUM_JSONRPC_DISABLE_ARCHIVE_BALANCES: "false"
+
+      ETHEREUM_JSONRPC_HTTP_URL: http://64.227.104.97:8545/
+      ETHEREUM_JSONRPC_TRACE_URL: http://64.227.104.97:8545/
+      ETHEREUM_JSONRPC_TRANSPORT: http
+      ETHEREUM_JSONRPC_VARIANT: besu
+
+      INDEXER_DISABLE_ADDRESS_COIN_BALANCE_FETCHER: "false"
+      INDEXER_DISABLE_PENDING_TRANSACTIONS_FETCHER: "true"
+      INDEXER_DISABLE_EMPTY_BLOCKS_SANITIZER: "true"
+      INDEXER_DISABLE_INTERNAL_TRANSACTIONS_FETCHER: "true"
+      INDEXER_INTERNAL_TRANSACTIONS_SANITIZER_DISABLED: "true"
+      INDEXER_INTERNAL_TRANSACTIONS_INDEXING_FINISHED: "true"
+      INDEXER_DISABLE_BLOCK_REWARD_FETCHER: "true"
+      INDEXER_EMPTY_BLOCKS_SANITIZER_DISABLED: "true"
+
+      INDEXER_DISABLE_TOKEN_INSTANCE_REALTIME_FETCHER: "true"
+      INDEXER_DISABLE_TOKEN_INSTANCE_RETRY_FETCHER: "true"
+      INDEXER_DISABLE_TOKEN_INSTANCE_SANITIZE_FETCHER: "true"
+      INDEXER_DISABLE_TOKEN_INSTANCE_LEGACY_SANITIZE_FETCHER: "true"
+
+      INDEXER_BLOCK_FETCHER_CONCURRENCY: "1"
+      INDEXER_CATCHUP_BLOCKS_CONCURRENCY: "1"
+      INDEXER_CATCHUP_BLOCK_INTERVAL: "100"
+
+      POOL_SIZE: "20"
+      POOL_SIZE_API: "10"
+
+      MICROSERVICE_SC_VERIFIER_TYPE: sc_verifier
+      MICROSERVICE_SC_VERIFIER_URL: http://verifier:8050/
+
+    ports:
+      - "4000:4000"
+
+    depends_on:
+      - postgres
+      - verifier
+
+    networks:
+      - blockscout-network
+
+  frontend:
+    image: ghcr.io/blockscout/frontend:latest
+    container_name: blockscout-frontend
+    restart: unless-stopped
+
+    environment:
+      NEXT_PUBLIC_API_BASE_PATH: /
+      NEXT_PUBLIC_API_HOST: blockskout-staging.bitshopp.com
+      NEXT_PUBLIC_API_PROTOCOL: https
+      NEXT_PUBLIC_APP_HOST: blockskout-staging.bitshopp.com
+      NEXT_PUBLIC_NETWORK_ID: "5"
+      NEXT_PUBLIC_NETWORK_NAME: Bitshopp
+
+    ports:
+      - "3000:3000"
+
+    depends_on:
+      - backend
+
+    networks:
+      - blockscout-network
+
+  stats:
+    image: ghcr.io/blockscout/stats:latest
+    container_name: blockscout-stats
+    restart: unless-stopped
+
+    environment:
+      STATS__BLOCKSCOUT_API_URL: http://backend:4000
+      STATS__BLOCKSCOUT_DB_URL: postgresql://doadmin:AVNS_Zm4IkBWHU6HgLugI_Xa@postgres:5432/blockscout-prod
+      STATS__CREATE_DATABASE: "false"
+      STATS__DB_URL: postgresql://doadmin:AVNS_Zm4IkBWHU6HgLugI_Xa@postgres:5432/blockscout-stats
+      STATS__RUN_MIGRATIONS: "true"
+
+    depends_on:
+      - postgres
+      - backend
+
+    networks:
+      - blockscout-network
+
+  verifier:
+    image: ghcr.io/blockscout/smart-contract-verifier:latest
+    container_name: blockscout-verifier
+    restart: unless-stopped
+
+    environment:
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__ADDR: "0.0.0.0:8050"
+      SMART_CONTRACT_VERIFIER__SERVER__HTTP__MAX_BODY_SIZE: "2097152"
+
+      SMART_CONTRACT_VERIFIER__SERVER__GRPC__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__SERVER__GRPC__ADDR: "0.0.0.0:8051"
+
+      SMART_CONTRACT_VERIFIER__SOLIDITY__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__SOLIDITY__COMPILERS_DIR: "/tmp/solidity-compilers"
+      SMART_CONTRACT_VERIFIER__SOLIDITY__REFRESH_VERSIONS_SCHEDULE: "0 0 * * * * *"
+      SMART_CONTRACT_VERIFIER__SOLIDITY__FETCHER__LIST__LIST_URL: "https://binaries.soliditylang.org/linux-amd64/list.json"
+
+      SMART_CONTRACT_VERIFIER__VYPER__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__VYPER__COMPILERS_DIR: "/tmp/vyper-compilers"
+      SMART_CONTRACT_VERIFIER__VYPER__REFRESH_VERSIONS_SCHEDULE: "0 0 * * * * *"
+      SMART_CONTRACT_VERIFIER__VYPER__FETCHER__LIST__LIST_URL: "https://raw.githubusercontent.com/blockscout/solc-bin/main/vyper.list.json"
+
+      SMART_CONTRACT_VERIFIER__SOURCIFY__ENABLED: "true"
+      SMART_CONTRACT_VERIFIER__SOURCIFY__API_URL: "https://sourcify.dev/server/"
+      SMART_CONTRACT_VERIFIER__SOURCIFY__VERIFICATION_ATTEMPTS: "3"
+      SMART_CONTRACT_VERIFIER__SOURCIFY__REQUEST_TIMEOUT: "10"
+
+      SMART_CONTRACT_VERIFIER__METRICS__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__METRICS__ADDR: "0.0.0.0:6060"
+      SMART_CONTRACT_VERIFIER__METRICS__ROUTE: "/metrics"
+
+      SMART_CONTRACT_VERIFIER__JAEGER__ENABLED: "false"
+      SMART_CONTRACT_VERIFIER__JAEGER__AGENT_ENDPOINT: "localhost:6831"
+
+    ports:
+      - "8050:8050"
+
+    volumes:
+      - verifier-solidity:/tmp/solidity-compilers
+      - verifier-vyper:/tmp/vyper-compilers
+
+    networks:
+      - blockscout-network
+
+networks:
+  blockscout-network:
+
+volumes:
+  verifier-solidity:
+  verifier-vyper:
+  postgres_data:
